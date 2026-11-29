@@ -7,6 +7,7 @@ FortiManager 8.0 yet.
 import copy
 
 from .fmg import FmgError
+from .fmgtemplates import APPS_SUFFIX
 
 PKG_SETTINGS = {"central-nat": 0, "consolidated-firewall-mode": 0, "fwpolicy-implicit-log": 0,
                 "fwpolicy6-implicit-log": 0, "ngfw-mode": 0}
@@ -71,9 +72,13 @@ def plan_calls(topo, plan, devices=True):
     add("System template", "update", f"{base}/devprof/Basic-Settings/log/fortianalyzer/setting", {"upload-option": "realtime"}, soft=True)
 
     # 4. SD-WAN templates (native) + static route templates
-    add("SD-WAN templates", "set", f"/pm/wanprof/adom/{adom}/", [{"name": r["name"], "type": "wanprof"} for r in roles])
-    for r in roles:
-        for method, url, data in sdwan_calls(base, r["name"], r["sdwan"]):
+    # spokes with two WANs: <role> (without) and <role>-Apps (with the O365-Teams / Vimeo rules), both always, so the
+    # other one can be chosen later in FortiManager; the template group holds the one picked (role["sdwan_tpl"])
+    tpls = [(r["name"], r["sdwan"]) for r in roles]
+    tpls += [(r["name"] + APPS_SUFFIX, r["app_sdwan"]) for r in roles if r.get("app_sdwan")]
+    add("SD-WAN templates", "set", f"/pm/wanprof/adom/{adom}/", [{"name": n, "type": "wanprof"} for n, _ in tpls])
+    for name, sd in tpls:
+        for method, url, data in sdwan_calls(base, name, sd):
             add("SD-WAN templates", method, url, data)
     for r in roles:
         add("Static-route templates", "set", f"/pm/template/_router_static/adom/{adom}/",
@@ -119,10 +124,7 @@ def plan_calls(topo, plan, devices=True):
 
     # 8. provisioning template groups, scoped to the device group
     for r in roles:
-        add("Template groups", "set", f"/pm/tmplgrp/adom/{adom}",
-            {"name": r["name"], "type": "tmplgrp", "scope member": [],
-             "template group setting": {"description": "", "cliprofs": [r["name"]], "wtpprofs": [], "fspprofs": [], "fxtprofs": [],
-                                        "templates": ["1__Basic-Settings", f"4-2__Underlay-{r['name']}", f"5__{r['name']}"]}})
+        add("Template groups", "set", f"/pm/tmplgrp/adom/{adom}", dict(tmplgrp(r), **{"scope member": []}))
         add("Template groups", "update", f"/pm/tmplgrp/adom/{adom}",
             [{"name": r["name"], "type": "tmplgrp", "scope member": [{"name": group(r), "is group": 1}]}])
 
@@ -142,8 +144,8 @@ def resolve_isdb(names, plan, why=""):
     rules dropped. Returns warnings. Removes every '_isdb_names'."""
     have = set(names or [])
     warns, skipped_all = [], False
-    for r in plan["roles"]:
-        sv = r["sdwan"].get("service", [])
+    for r, key in ((r, k) for r in plan["roles"] for k in ("sdwan", "app_sdwan") if k in r):
+        sv = r[key].get("service", [])
         keep = []
         for row in sv:
             want = row.pop("_isdb_names", None)
@@ -166,7 +168,7 @@ def resolve_isdb(names, plan, why=""):
             if hit:
                 keep.append(dict(row, **{"internet-service": "enable", "internet-service-name": hit}))
         if sv:
-            r["sdwan"]["service"] = keep
+            r[key]["service"] = keep
     if skipped_all:
         warns.insert(0, "SD-WAN rules with internet services skipped: the FortiManager's internet-service list is not "
                      "available" + (f" ({why})" if why else " (empty: FortiGuard ISDB not downloaded?)"))
@@ -200,18 +202,22 @@ def isdb_names(fmg, topo):
         return [], f"not readable: {e}"
 
 
+def tmplgrp(r, sdwan_tpl=None):
+    """The provisioning template group of a role (without its scope), with SD-WAN template sdwan_tpl."""
+    return {"name": r["name"], "type": "tmplgrp",
+            "template group setting": {"description": "", "cliprofs": [r["name"]], "wtpprofs": [], "fspprofs": [], "fxtprofs": [],
+                                       "templates": ["1__Basic-Settings", f"4-2__Underlay-{r['name']}",
+                                                     f"5__{sdwan_tpl or r.get('sdwan_tpl') or r['name']}"]}}
+
+
 def apply_app_rules(fmg, topo, plan, emit, step="app_rules"):
-    """Phase 2: write the spoke SD-WAN templates again, now with the app rules kept in role["app_sdwan"] (internet
-    services checked against the FortiManager's list). Returns the names of the roles written."""
-    names, why = isdb_names(fmg, topo)
-    mini = {"roles": [{"name": r["name"], "sdwan": copy.deepcopy(r["app_sdwan"])} for r in plan["roles"] if r.get("app_sdwan")]}
-    for w in resolve_isdb(names, mini, why):
-        emit(step, "warn", w)
-    base = f"/pm/config/adom/{topo['adom']}"
-    for r in mini["roles"]:
-        for method, url, data in sdwan_calls(base, r["name"], r["sdwan"]):
-            fmg.call(method, url, data)
-    return [r["name"] for r in mini["roles"]]
+    """Phase 2: switch the template groups of the roles held back in phase 1 to their SD-WAN template <role>-Apps
+    (written with the other templates already). The group's scope is left as it is. Returns the role names."""
+    roles = [r for r in plan["roles"] if r.get("deferred_apps")]
+    for r in roles:
+        fmg.call("update", f"/pm/tmplgrp/adom/{topo['adom']}", [tmplgrp(r, r["name"] + APPS_SUFFIX)])
+        r["sdwan_tpl"] = r["name"] + APPS_SUFFIX
+    return [r["name"] for r in roles]
 
 
 def apply_plan(fmg, topo, plan, emit, step="templates", devices=True):
@@ -221,13 +227,13 @@ def apply_plan(fmg, topo, plan, emit, step="templates", devices=True):
     else:
         names, why = isdb_names(fmg, topo)
     if names is None:                                    # dry run: nothing is looked up, the demo rules are left out
-        for r in plan["roles"]:
-            r["sdwan"]["service"] = [x for x in r["sdwan"].get("service", []) if "_isdb_names" not in x]
+        for r, key in ((r, k) for r in plan["roles"] for k in ("sdwan", "app_sdwan") if k in r):
+            r[key]["service"] = [x for x in r[key].get("service", []) if "_isdb_names" not in x]
         emit(step, "running", "dry run: the SD-WAN rules with internet services are checked with the FortiManager at deployment")
     else:
         for w in resolve_isdb(names, plan, why):
             emit(step, "warn", w)
-        used = sorted({n for r in plan["roles"] for x in r["sdwan"].get("service", [])
+        used = sorted({n for r in plan["roles"] for k in ("sdwan", "app_sdwan") for x in r.get(k, {}).get("service", [])
                        for n in x.get("internet-service-name", [])})
         if used:
             emit(step, "running", f"SD-WAN rules: internet services {', '.join(used)}")

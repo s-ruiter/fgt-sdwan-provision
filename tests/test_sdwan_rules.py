@@ -43,8 +43,10 @@ for multi in (True, False):
     assert edges2 and any(r["kind"] == "edge" for r in others), [r["name"] for r in plan["roles"]]   # site1-2 has one WAN
     for r in edges2:
         under = [str(m["seq-num"]) for m in r["sdwan"]["members"] if m.get("zone") == "underlay"]
-        sv = {s["id"]: s for s in r["sdwan"]["service"]}
-        assert [s["id"] for s in r["sdwan"]["service"]] == [1, 2, 3, 10], [s["id"] for s in r["sdwan"]["service"]]
+        assert r["sdwan_tpl"] == r["name"] + "-Apps"                    # switch on: the -Apps template in the group
+        assert [s["id"] for s in r["sdwan"]["service"]] == [1, 10]       # the base template never has the app rules
+        sv = {s["id"]: s for s in r["app_sdwan"]["service"]}
+        assert [s["id"] for s in r["app_sdwan"]["service"]] == [1, 2, 3, 10], [s["id"] for s in r["app_sdwan"]["service"]]
         assert sv[3] == {"id": 3, "name": "Vimeo", "mode": "sla", "load-balance": "enable", "internet-service": "enable",
                          "internet-service-app-ctrl": [37537, 38473, 36418], "sla": [{"health-check": "Internet", "id": 1}],
                          "priority-members": under}, sv[3]
@@ -55,6 +57,7 @@ for multi in (True, False):
         hc = {h["name"]: h for h in r["sdwan"]["health-check"]}["Internet"]
         assert hc["sla"] == [{"id": 1, "latency-threshold": 150, "jitter-threshold": 30, "packetloss-threshold": 2}], hc
     for r in others:
+        assert "app_sdwan" not in r and r["sdwan_tpl"] == r["name"], r["name"]      # one WAN / hub: one template
         assert not any(2 <= s.get("id", 0) <= 6 for s in r["sdwan"].get("service", [])), r["name"]   # one WAN: none
         if r["kind"] == "edge":                                   # one WAN: Local-Breakout as rendered
             lb = [s for s in r["sdwan"]["service"] if s.get("name") == "Local-Breakout"]
@@ -82,7 +85,7 @@ base = ft.build_plan(topo(True), ORCH)
 
 def o365(p):
     r = [x for x in p["roles"] if x["kind"] == "edge" and two_wan(x)][0]
-    return {s["name"]: s for s in r["sdwan"]["service"]}.get("O365-Teams")
+    return {s["name"]: s for s in r["app_sdwan"]["service"]}.get("O365-Teams")
 
 
 p = copy.deepcopy(base)
@@ -100,7 +103,7 @@ p = copy.deepcopy(base)                                             # no list fr
 w = fmgapply.resolve_isdb([], p)
 assert len(w) == 1 and "skipped" in w[0] and o365(p) is None
 r = [x for x in p["roles"] if x["kind"] == "edge" and two_wan(x)][0]
-assert [s["id"] for s in r["sdwan"]["service"]] == [1, 3, 10]          # Vimeo uses app ids, not the ISDB list
+assert [s["id"] for s in r["app_sdwan"]["service"]] == [1, 3, 10]      # Vimeo uses app ids, not the ISDB list
 
 
 class Fmg:
@@ -130,6 +133,32 @@ assert len(demo) == 1 and "no permission" in demo[0], demo
 f = Fmg(NAMES)
 fmgapply.apply_plan(f, t, copy.deepcopy(base), lambda *a: None)
 assert any("Microsoft-Skype_Teams" in str(d) for _, _, d in f.calls) and "_isdb_names" not in str(f.calls)
+
+
+def wanprofs(calls):
+    return [x["name"] for m, u, d in calls if u == f"/pm/wanprof/adom/{t['adom']}/" for x in d]
+
+
+def groups(calls):
+    return {d["name"]: d["template group setting"]["templates"] for m, u, d in calls
+            if u == f"/pm/tmplgrp/adom/{t['adom']}" and isinstance(d, dict) and "template group setting" in d}
+
+
+edge2 = [x["name"] for x in base["roles"] if x["kind"] == "edge" and two_wan(x)]
+assert all(n in wanprofs(f.calls) and n + "-Apps" in wanprofs(f.calls) for n in edge2), wanprofs(f.calls)
+assert not any(n.endswith("-Apps") for n in wanprofs(f.calls) if n not in [e + "-Apps" for e in edge2])
+assert all(f"5__{n}-Apps" in groups(f.calls)[n] for n in edge2), groups(f.calls)
+apps_url = [u for _, u, _ in f.calls if "/wanprof/" in u and u.split("/wanprof/")[1].split("/")[0].endswith("-Apps")]
+assert apps_url and all(any("Microsoft-Skype_Teams" in str(d) for _, uu, d in f.calls if uu == u) or "zone" in u for u in apps_url)
+toff = dict(t, sdwan_app_rules=False)                                # switch off: both templates, the base one in the group
+f = Fmg(NAMES)
+fmgapply.apply_plan(f, toff, ft.build_plan(toff, ORCH), lambda *a: None)
+assert all(n in wanprofs(f.calls) and n + "-Apps" in wanprofs(f.calls) for n in edge2), wanprofs(f.calls)
+assert all(f"5__{n}" in groups(f.calls)[n] and f"5__{n}-Apps" not in groups(f.calls)[n] for n in edge2), groups(f.calls)
+assert any("Microsoft-Skype_Teams" in str(d) for _, _, d in f.calls)          # the -Apps template is complete anyway
+_pv = ft.preview(ft.build_plan(toff, ORCH))
+assert all(f"SD-WAN {n}" in _pv and "O365-Teams" in _pv[f"SD-WAN {n}-Apps"] for n in edge2), list(_pv)
+print("OK  altijd twee SD-WAN-templates (<rol> en <rol>-Apps); de keuze bepaalt welke in de template-groep staat")
 f = Fmg(NAMES); f.dry = True                                                        # dry run: no lookup
 fmgapply.apply_plan(f, t, copy.deepcopy(base), lambda *a: None)
 assert not any(u.endswith("internet-service-name") for _, u, _ in f.calls) and "_isdb_names" not in str(f.calls)
@@ -163,6 +192,7 @@ for multi in (True, False):
     r = [x for x in ft.build_plan(t, ORCH)["roles"] if x["kind"] == "edge"][0]
     sv = {s["id"]: s for s in r["sdwan"]["service"]}
     assert sorted(sv) == [1, 10] and "_isdb_names" not in str(r["sdwan"]), sorted(sv)
+    assert r["sdwan_tpl"] == r["name"] and [s["id"] for s in r["app_sdwan"]["service"]] == [1, 2, 3, 10]
     under = [str(m["seq-num"]) for m in r["sdwan"]["members"] if m.get("zone") == "underlay"]
     assert sv[10]["priority-members"] == under[::-1]
 print("OK  schakelaar SD-WAN app rules uit: geen O365-Teams/Vimeo, Local-Breakout ongewijzigd")

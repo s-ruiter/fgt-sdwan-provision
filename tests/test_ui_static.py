@@ -501,4 +501,5 @@ print("OK  UI: schakelaar SD-WAN app rules")
 # the app-rules switch warns that the deployment takes longer (FortiGuard database updates first)
 sw = html[html.index('id="sdwan_app_rules"'):html.index('id="sdwan_app_rules"') + 900]
 assert "longer" in sw and "FortiGuard" in sw, sw
+assert "SPOKES-Apps" in html[html.index('id="sdwan_app_rules"'):html.index('id="r_multi"')]      # both templates, switch later
 print("OK  UI: waarschuwing bij SD-WAN app rules (langere uitrol door FortiGuard-updates)")
