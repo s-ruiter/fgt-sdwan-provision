@@ -710,8 +710,10 @@ def pipeline(topo, configs, fmg, emit, boot=None):
         emit("clients", "skipped", why_fgt if m_fgt == "none" else "skipped (only with FortiGate VMs via Day-0)")
     if deferred:
         app_rules_phase(fmg, topo, configs, boot, emit)
+    elif m_fgt == "day0" and not boot.get("dry") and any(r.get("app_sdwan") for r in configs["roles"]):
+        app_rules_phase(fmg, topo, configs, boot, emit, apply=False)
     else:
-        emit("app_rules", "skipped", "no SD-WAN app rules waiting (switch off, no two-WAN spokes, or in the templates already)")
+        emit("app_rules", "skipped", "no SD-WAN app rules waiting (no two-WAN spokes, or in the templates already)")
 
 
 def _check_bridges(topo, boot, fgts, clients):
@@ -799,16 +801,22 @@ def app_db(text):
     return (v.group(1) if v else ""), (int(y.group(1)) if y else 0)
 
 
-def app_rules_phase(fmg, topo, plan, boot, emit, step="app_rules"):
+def app_rules_phase(fmg, topo, plan, boot, emit, step="app_rules", apply=True):
     """Phase 2 of the SD-WAN app rules: per spoke (SSH via the wan-emu port forward) bring the FortiGuard application
-    database up to date (execute update-now, wait until its version changes), then put the rules in the spoke
-    templates and do one Quick install per spoke. Nothing here fails the deployment: problems are warnings."""
+    database up to date (execute update-now, wait until its version changes), then switch the spokes' template groups
+    to <role>-Apps and do one Quick install per spoke. apply=False (switch off): only start the update, without
+    waiting, so a later switch to <role>-Apps in FortiManager installs quickly. Problems are warnings, never fatal."""
     from . import bootstrap as bs, fmgapply, model
+    from .fmgtemplates import APPS_SUFFIX
     from .wanemu import net
-    roles = [r for r in plan["roles"] if r.get("app_sdwan")]
+    roles = [r for r in plan["roles"] if r.get("deferred_apps" if apply else "app_sdwan")]
     devs = [n for r in roles for n in r["devices"]]
-    emit(step, "running", "This step takes longer (often 5-15 minutes): the FortiGates first update their FortiGuard "
-                          "databases (application definitions), otherwise FortiManager needs ~15 min per spoke for the rules")
+    if apply:
+        emit(step, "running", "This step takes longer (often 5-15 minutes): the FortiGates first update their FortiGuard "
+                              "databases (application definitions), otherwise FortiManager needs ~15 min per spoke for the rules")
+    else:
+        emit(step, "running", "SD-WAN app rules off: the spokes start their FortiGuard update (not waited for), so the "
+                              "SD-WAN template(s) " + ", ".join(r["name"] + APPS_SUFFIX for r in roles) + " can be chosen later")
     host = model.split_cidr(topo["wanemu"]["uplink"]["ip"])[0] if topo["wanemu"]["uplink"].get("ip") else ""
     port = {f["name"]: f["ssh"] for f in net.forwards(topo)}
     connect = boot.get("fgt_connector") or bs.ssh_connect
@@ -843,7 +851,14 @@ def app_rules_phase(fmg, topo, plan, boot, emit, step="app_rules"):
             raise
         except Exception as e:                                   # noqa: BLE001
             warn += 1
-            emit(step, "warn", f"{dev}: FortiGuard update not started ({e}); its rules go in anyway (install may be slow)")
+            emit(step, "warn", f"{dev}: FortiGuard update not started ({e})"
+                 + ("; its rules go in anyway (install may be slow)" if apply else ""))
+    if not apply:
+        emit(step, "warn" if warn else "ok",
+             f"FortiGuard update started on {len(pending)} spoke(s); switch to "
+             + ", ".join(r["name"] + APPS_SUFFIX for r in roles) + " in FortiManager (template group) to use the app rules"
+             + (f" ({warn} warning(s))" if warn else ""))
+        return
     end = time.monotonic() + float(boot.get("app_timeout", APP_UPDATE_TIMEOUT))
     while pending and time.monotonic() < end:
         cancel.sleep(float(boot.get("app_poll", APP_POLL)))
@@ -860,9 +875,10 @@ def app_rules_phase(fmg, topo, plan, boot, emit, step="app_rules"):
         emit(step, "warn", f"{dev}: application database not updated in time; its rules go in anyway (install may be slow)")
     try:
         written = fmgapply.apply_app_rules(fmg, topo, plan, emit, step)
-        emit(step, "running", f"app rules (O365-Teams, Vimeo) in the SD-WAN template(s) {', '.join(written)}")
+        emit(step, "running", "template group(s) " + ", ".join(written) + " switched to SD-WAN template(s) "
+             + ", ".join(n + APPS_SUFFIX for n in written) + " (O365-Teams, Vimeo)")
     except FmgError as e:
-        emit(step, "warn", f"SD-WAN templates not updated: {e}")
+        emit(step, "warn", f"template groups not switched to the -Apps SD-WAN templates: {e}")
         return
     adom = topo["adom"]
     for dev in devs:

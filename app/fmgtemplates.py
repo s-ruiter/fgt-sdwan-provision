@@ -13,6 +13,7 @@ values are computed here. Result per role (HUB1, HUB2, SPOKES ...):
 SD-WAN and firewall come from Orchestrator files `optional/11` and `optional/12`, converted from CLI to the
 FortiManager JSON structure (`cli_to_json`).
 """
+import copy
 import ipaddress
 import json
 import os
@@ -297,8 +298,15 @@ def build_plan(topo, orch_dir):
         for hc in r["sdwan"].get("health-check", []):     # Failures Before Inactive: 3 (FortiOS default 5); not for
             if hc.get("detect-mode") != "remote":          # the hubs' remote check, which the spokes measure
                 hc["failtime"] = SLA_FAILTIME
-        if r["kind"] == "edge":
-            add_demo_rules(r["sdwan"], apps=topo.get("sdwan_app_rules") is True)
+        r["sdwan_tpl"] = r["name"]
+        if r["kind"] == "edge":     # two SD-WAN templates: <role> without, <role>-Apps with the app rules; the switch
+            apps = copy.deepcopy(r["sdwan"])                     # picks the one in the template group
+            add_demo_rules(r["sdwan"], apps=False)
+            add_demo_rules(apps, apps=True)
+            if apps.get("service") != r["sdwan"].get("service"):
+                r["app_sdwan"] = apps
+                if topo.get("sdwan_app_rules") is True:
+                    r["sdwan_tpl"] = r["name"] + APPS_SUFFIX
         r["static"] = sd.get("router static", [])
         for row in r["static"]:
             row.setdefault("dst", ["0.0.0.0", "0.0.0.0"])
@@ -371,20 +379,18 @@ INTERNET_SLA = {"id": 1, "latency-threshold": 150, "jitter-threshold": 30, "pack
 
 
 APP_RULE_NAMES = frozenset(r["name"] for r in DEMO_RULES)
+APPS_SUFFIX = "-Apps"          # SD-WAN template with the app rules, next to the one without (same role name)
 
 
 def defer_app_rules(plan):
-    """Phase 1 of a deployment with real FortiGates: take the app rules (internet services / application ids) out of
-    the spoke SD-WAN templates and keep the full template in role["app_sdwan"] for phase 2 (fmg.app_rules_phase).
+    """Phase 1 of a deployment with real FortiGates: the template groups get the SD-WAN template without the app
+    rules; phase 2 (fmg.app_rules_phase) switches them to <role>-Apps once the FortiGuard database is current.
     A fresh FortiGate still has the application database of its firmware; installing references to it makes
-    FortiManager spend ~15 min per spoke. Returns the names of the roles that have rules waiting."""
-    import copy
+    FortiManager spend ~15 min per spoke. Returns the names of the roles that switch in phase 2."""
     out = []
     for r in plan["roles"]:
-        sv = r["sdwan"].get("service", [])
-        if any(x.get("name") in APP_RULE_NAMES for x in sv):
-            r["app_sdwan"] = copy.deepcopy(r["sdwan"])
-            r["sdwan"]["service"] = [x for x in sv if x.get("name") not in APP_RULE_NAMES]
+        if r.get("app_sdwan") and r.get("sdwan_tpl") == r["name"] + APPS_SUFFIX:
+            r["sdwan_tpl"], r["deferred_apps"] = r["name"], True
             out.append(r["name"])
     return out
 
@@ -558,6 +564,8 @@ def preview(plan):
         for name, text, vs in r["cli"]:
             out[f"CLI {name}"] = text + "\n"
         out[f"SD-WAN {r['name']}"] = json.dumps({"static-route": r["static"], "system sdwan": r["sdwan"]}, indent=1)
+        if r.get("app_sdwan"):
+            out[f"SD-WAN {r['name']}{APPS_SUFFIX}"] = json.dumps({"static-route": r["static"], "system sdwan": r["app_sdwan"]}, indent=1)
         out[f"Policy {r['name']}"] = json.dumps({"addresses": r["addresses"], "interfaces": r["dyn_ifaces"], "policies": r["policies"]}, indent=1)
     devs = sorted({d for v in plan["variables"].values() for d in v})
     out["Variabelen"] = json.dumps({d: {v: vals[d] for v, vals in sorted(plan["variables"].items()) if d in vals} for d in devs}, indent=1)

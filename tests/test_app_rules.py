@@ -27,7 +27,8 @@ assert moved == [r["name"] for r in edges] and edges, moved
 for r in edges:
     assert [s["id"] for s in r["sdwan"]["service"]] == [1, 10], r["sdwan"]["service"]
     assert [s["id"] for s in r["app_sdwan"]["service"]] == [1, 2, 3, 10]
-assert not any("app_sdwan" in r for r in plan["roles"] if r["kind"] == "hub")
+    assert r["sdwan_tpl"] == r["name"] and r["deferred_apps"] is True       # phase 1: the base template in the group
+assert not any("app_sdwan" in r or r.get("deferred_apps") for r in plan["roles"] if r["kind"] == "hub")
 p2 = ft.build_plan(dict(topo(), sdwan_app_rules=False), ORCH)
 assert ft.defer_app_rules(p2) == []                                  # switch off: nothing to do in phase 2
 print("OK  fase 1: spoke-templates zonder O365-Teams/Vimeo, de regels bewaard voor fase 2")
@@ -114,11 +115,14 @@ assert all(h == "10.10.106.250" and u == "admin" and p == "pw" for h, u, p, _ in
 assert any(c.startswith("execute update-now") for c in state[spokes[0]]["cmds"])
 assert not any(c.startswith("execute update-now") for c in state[spokes[2]]["cmds"])                # already fresh
 assert any(s == "app_rules" and st == "warn" and spokes[1] in m for s, st, m in ev), ev               # timed out
-upd = [d for m, u, d in f.calls if u.endswith("/system/sdwan") and "wanprof" in u]
-assert upd and all([s["id"] for s in d["service"]] == [1, 2, 3, 10] for d in upd), upd
-o365 = next(s for s in upd[0]["service"] if s["name"] == "O365-Teams")
-assert o365["internet-service-name"] == ["Microsoft-Skype_Teams", "Microsoft-Office365", "Microsoft-Outlook"]
-assert "_isdb_names" not in str(f.calls)
+assert not any("/wanprof/" in u for _, u, _ in f.calls)                 # the -Apps template exists already
+grp = [d for m, u, d in f.calls if u == f"/pm/tmplgrp/adom/{t['adom']}"]
+assert grp and all(m == "update" for m, u, _ in f.calls if u == f"/pm/tmplgrp/adom/{t['adom']}"), f.calls
+for d in grp:
+    for g in d:
+        tp = g["template group setting"]["templates"]
+        assert f"5__{g['name']}-Apps" in tp and f"5__{g['name']}" not in tp and "scope member" not in g, g
+assert sorted(g["name"] for d in grp for g in d) == sorted(moved)
 inst = [d["scope"][0]["name"] for m, u, d in f.calls if u == "/securityconsole/install/device"]
 assert sorted(inst) == sorted(spokes), inst                                                            # one Quick install each
 assert ev[-1][0] == "app_rules" and ev[-1][1] in ("ok", "warn")
@@ -129,5 +133,21 @@ f, ev = Fmg(), []
 def bad(*a, **k): raise OSError("connection refused")
 fm.app_rules_phase(f, t, copy.deepcopy(plan), dict(boot, fgt_connector=bad), lambda s, st, m: ev.append((s, st, m)))
 assert sum(1 for s, st, m in ev if st == "warn" and "refused" in m) == len(spokes), ev
-assert any(u.endswith("/system/sdwan") for _, u, _ in f.calls)
+assert any(u == f"/pm/tmplgrp/adom/{t['adom']}" for _, u, _ in f.calls)
 print("OK  fase 2: geen SSH = waarschuwing per spoke, regels toch toegevoegd")
+
+# switch off: only start the FortiGuard update (no waiting, nothing in FortiManager), so a later switch to <role>-Apps
+# in FortiManager installs quickly
+t = topo(); t["sdwan_app_rules"] = False
+plan = ft.build_plan(t, ORCH)
+assert ft.defer_app_rules(plan) == []
+state = {n: {"cmds": [], "updating": False, "polls": 0, "after": 10 ** 6} for n in spokes}
+state[spokes[2]]["fresh"] = True
+f, ev = Fmg(), []
+fm.app_rules_phase(f, t, plan, dict(boot, fgt_connector=connector), lambda s, st, m: ev.append((s, st, m)), apply=False)
+assert f.calls == [], f.calls
+assert all(any(c.startswith("execute update-now") for c in state[n]["cmds"]) for n in spokes[:2])
+assert not any(c.startswith("execute update-now") for c in state[spokes[2]]["cmds"])
+assert all(state[n]["cmds"][-1].startswith("execute update-now") for n in spokes[:2]), state      # no polling after it
+assert ev[-1][1] == "ok" and "-Apps" in ev[-1][2] and "longer" not in ev[0][2].lower(), ev
+print("OK  schakelaar uit: alleen FortiGuard-update gestart (niet wachten), <rol>-Apps klaar om naar te wisselen")
