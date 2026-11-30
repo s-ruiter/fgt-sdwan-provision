@@ -592,13 +592,7 @@ def pipeline(topo, configs, fmg, emit, boot=None):
         emit("fmg_settings", "running", "idle timeouts, time zone, ADOM advanced mode and FortiAnalyzer features")
         apply_fmg_settings(fmg, boot, emit)
 
-    emit("adom", "running", f"creating ADOM '{adom}'")
-    if not fmg.dry and fmg.exists(f"/dvmdb/adom/{adom}"):
-        emit("adom", "ok", "ADOM exists, reused")
-    else:
-        fmg.call("add", "/dvmdb/adom", [{"name": adom, "os_ver": osmr(topo)[0], "mr": osmr(topo)[1],
-                                          "restricted_prds": "fos", "desc": "Created by fgt-sdwan-provision"}])
-        emit("adom", "ok", f"ADOM '{adom}' created (os {topo['os_ver']})")
+    ensure_adom(fmg, topo, emit, own=scope not in EXISTING_FMG)
 
     if scope in NO_DEVICES:
         emit("devices", "skipped", f"{why[scope]}: model devices come with 'FortiGates only'")
@@ -799,6 +793,42 @@ def app_db(text):
     v = re.search(r"Version:\s*([0-9.]+)", block)
     y = re.search(r"Last Updated[^\n]*?(\d{4})\s*$", block, re.M)
     return (v.group(1) if v else ""), (int(y.group(1)) if y else 0)
+
+
+ROOT_LOG_QUOTA_MB = 2048      # root ADOM: otherwise it holds all the log disk and a new ADOM gets no log space
+ADOM_LOG_QUOTA_MB = 10240     # the deployment's ADOM (FMG 8.0.2: /dvmdb/adom/<name> log_disk_quota, in MB)
+
+
+def ensure_adom(fmg, topo, emit, own=True):
+    """Create (or reuse) the deployment's ADOM with its log disk quota. own=True (a FortiManager this tool sets up):
+    root first to 2 GB, then the ADOM to 10 GB, also when reused. An existing FortiManager: root is left alone, only a
+    newly created ADOM gets its quota. A refused quota is a warning: the deployment goes on."""
+    adom = topo["adom"]
+    warn = 0
+
+    def quota(name, mb):
+        nonlocal warn
+        try:
+            fmg.call("update", f"/dvmdb/adom/{name}", {"log_disk_quota": mb})
+            return True
+        except FmgError as e:
+            warn += 1
+            emit("adom", "warn", f"log disk quota of ADOM '{name}' ({mb // 1024} GB) not set: {e}"
+                 + ("" if name == "root" else " - free log space first (e.g. lower the root ADOM's quota)"))
+            return False
+
+    emit("adom", "running", f"creating ADOM '{adom}'")
+    if own and adom != "root" and quota("root", ROOT_LOG_QUOTA_MB):
+        emit("adom", "running", f"log disk quota: root {ROOT_LOG_QUOTA_MB // 1024} GB")
+    if not fmg.dry and fmg.exists(f"/dvmdb/adom/{adom}"):
+        set_q = own and quota(adom, ADOM_LOG_QUOTA_MB)
+        msg = "ADOM exists, reused" + (f"; log disk quota {ADOM_LOG_QUOTA_MB // 1024} GB" if set_q else "")
+    else:
+        fmg.call("add", "/dvmdb/adom", [{"name": adom, "os_ver": osmr(topo)[0], "mr": osmr(topo)[1],
+                                          "restricted_prds": "fos", "desc": "Created by fgt-sdwan-provision"}])
+        set_q = quota(adom, ADOM_LOG_QUOTA_MB)
+        msg = f"ADOM '{adom}' created (os {topo['os_ver']})" + (f", log disk quota {ADOM_LOG_QUOTA_MB // 1024} GB" if set_q else "")
+    emit("adom", "warn" if warn else "ok", msg)
 
 
 def app_rules_phase(fmg, topo, plan, boot, emit, step="app_rules", apply=True):
