@@ -222,3 +222,21 @@ _t = topo(False, one_wan=False); _t.pop("sdwan_app_rules")
 _r = [x for x in ft.build_plan(_t, ORCH)["roles"] if x["kind"] == "edge"][0]
 assert sorted(s["id"] for s in _r["sdwan"]["service"]) == [1, 10]
 print("OK  SD-WAN app rules standaard uit (ook zonder sleutel in oude instellingen)")
+
+# logs to FortiManager: the system template's "this FortiManager" never reached the FortiGates (empty
+# 'config log fortianalyzer setting'); every role gets it as a CLI template, exactly as it works on the lab
+for ver in ("8.0", "7.6"):
+    tv = dict(topo(True), os_ver=ver)
+    pl = ft.build_plan(tv, ORCH)
+    calls = [(c["method"], c["url"], c["data"]) for c in fmgapply.plan_calls(tv, pl)]
+    made, grp = cli_names(calls, tv["adom"])
+    for r in pl["roles"]:
+        name = f"{r['name']}_98-Logging"
+        assert name in made and name in grp, (ver, r["name"], made)
+        text = dict((n, t) for n, t, _ in r["cli"])[name]
+        assert text == ("config log fortianalyzer setting\n    set status enable\n    set server \"10.0.0.5\"\n"
+                        "    set certificate-verification disable\n    set upload-option realtime\n"
+                        "    set reliable enable\nend\n"), text
+tn = topo(True); tn["fmgr"]["ip"] = ""                               # no FortiManager address: no logging template
+assert not any(n.endswith("_98-Logging") for r in ft.build_plan(tn, ORCH)["roles"] for n, _, _ in r["cli"])
+print("OK  logs naar FortiManager via een CLI-template op elke FortiGate (hubs en spokes, 7.6 en 8.0)")
