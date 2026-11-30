@@ -1152,6 +1152,13 @@ def _files_mode():
     return _lf.get_mode(db.connect(DATA_DIR)) == "files"
 
 
+def _licence_summary(n, files):
+    """(status, text) of the Licences step: the source actually used (licence files or FortiFlex)."""
+    if files:
+        return ("ok", f"{n} licence(s) via licence files") if n else ("skipped", "no licence files used (Licenses page)")
+    return ("ok", f"{n} licence(s) via FortiFlex") if n else ("skipped", "FortiFlex not used (FortiFlex page)")
+
+
 def _lic_devices(topo, r):
     """[(device, kind)] that get a licence in this run: the FortiManager and FortiGates created with Day-0."""
     _apply_scope(r)
@@ -1689,9 +1696,9 @@ def _deploy(r):
     now = time.strftime("%H:%M:%S")
     for st, m in lic:
         job["events"].append({"t": now, "step": "licenses", "status": st, "msg": mask(m)})
-    job["events"].append({"t": now, "step": "licenses", "status": "ok" if lic else "skipped",
-                          "msg": f"{len(lic)} licence(s) via FortiFlex" if lic else "FortiFlex not used (FortiFlex page)"})
-    job["steps"]["licenses"] = "ok" if lic else "skipped"
+    st, m = _licence_summary(len(lic), _files_mode())
+    job["events"].append({"t": now, "step": "licenses", "status": st, "msg": m})
+    job["steps"]["licenses"] = st
     JOBS[jid] = job
     _persist(job)
     _start_job(job, threading.Thread(target=_run, args=(job, topo, cfg, r.fmg, r.dry_run, boot, mask), daemon=True))
