@@ -338,6 +338,28 @@ def wait_fmg_ready(fmg, boot, progress):
         fmg.timeout = old_timeout
 
 
+ADOM_VERSIONS = ("7.6", "8.0")
+
+
+def adom_version(fmg_version, fgt_image_version=None):
+    """(os_ver, error): the ADOM follows the FortiGate image (Day-0), otherwise the FortiManager's own version. The
+    FortiManager must be at least that version (8.0 manages a 7.6 ADOM; 7.6 cannot manage FortiOS 8.0)."""
+    def mm(v):
+        m = re.search(r"(\d+)\.(\d+)", str(v or ""))
+        return (int(m.group(1)), int(m.group(2))) if m else None
+    have, want = mm(fmg_version), mm(fgt_image_version) or mm(fmg_version)
+    if not want:
+        return "", ""
+    v = f"{want[0]}.{want[1]}"
+    if v not in ADOM_VERSIONS:
+        src = "FortiGate image" if mm(fgt_image_version) else "FortiManager"
+        return "", f"{src} runs {v}: the tool supports FortiOS/FortiManager {' and '.join(ADOM_VERSIONS)}"
+    if have and have < want:
+        return "", (f"FortiManager runs {fmg_version.split()[0]}, the FortiGate image is FortiOS {v}: a FortiManager "
+                    f"must be at least the FortiGates' version (use a FortiManager {v} image)")
+    return v, ""
+
+
 def osmr(topo):
     """FortiManager's own (os_ver, mr) notation: 7.6 is '7.0' MR6; 8.0 is '8.0' MR0."""
     v = topo["os_ver"]
@@ -580,11 +602,18 @@ def pipeline(topo, configs, fmg, emit, boot=None):
         # FortiOS 7.6+/8.0 treats a FortiManager whose serial is not set in central-management as 'unverified': the
         # model device is matched, but auto-link then times out (devupdfailed). The FortiGate Day-0 sets it.
         topo["fmgr"]["serial"] = sn
-    emit("preflight", "ok", f"connected, version: {ver}" + (f", serial number {sn}" if topo["fmgr"].get("serial") else ""))
+    # the ADOM follows the FortiGate image (Day-0), otherwise this FortiManager's version
+    osv, err = adom_version(ver if not fmg.dry else "", boot.get("fgt_image_version"))
+    if err:
+        if m_fmg == "day0" and not boot.get("dry"):     # the FortiManager itself is fine: its Day-0 ISO goes anyway
+            pv.cleanup_isos(boot["pve_client"], topo["pve"], [topo["fmgr"].get("name") or "fmg"], state, emit, "bootstrap_fmg")
+        raise FmgError(err)
+    if osv:
+        topo["os_ver"] = osv
+    emit("preflight", "ok", f"connected, version: {ver}" + (f", serial number {sn}" if topo["fmgr"].get("serial") else "")
+         + f"; ADOM version {topo['os_ver']}" + (" (FortiGate image)" if boot.get("fgt_image_version") else ""))
     if m_fmg == "day0" and not boot.get("dry"):
         pv.cleanup_isos(boot["pve_client"], topo["pve"], [topo["fmgr"].get("name") or "fmg"], state, emit, "bootstrap_fmg")
-    if not fmg.dry and f"v{topo['os_ver']}" not in ver:
-        raise FmgError(f"FortiManager runs {ver}, but the ADOM version is {topo['os_ver']}: choose the ADOM version of your FortiManager")
 
     if scope in EXISTING_FMG:
         emit("fmg_settings", "skipped", why[scope] + ": an existing FortiManager is not changed")

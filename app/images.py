@@ -107,13 +107,20 @@ def save_upload(data_dir, fileobj, filename, role):
                 "sha256": h.hexdigest(), "virtual_gb": math.ceil(vs / 1024 ** 3),
                 "version": m.group(1) if m else None, "build": m.group(2) if m else None,
                 "uploaded_at": time.time(), "warnings": []}
-        if role == "fmg" and meta["version"] and not meta["version"].startswith("8.0"):
-            meta["warnings"].append(f"FortiManager image is v{meta['version']}, the tool expects 8.0.x")
+        if role == "fmg":
+            meta["warnings"] += fmg_version_warning(meta["version"])
         (d / "meta.json").write_text(json.dumps(meta))
         return meta
     except Exception:
         shutil.rmtree(d, ignore_errors=True)
         raise
+
+
+def fmg_version_warning(version):
+    """[warning] for a FortiManager image the tool does not support (7.6.x and 8.0.x are fine; unknown: no warning)."""
+    if version and not str(version).startswith(("7.6", "8.0")):
+        return [f"FortiManager image is v{version}, the tool supports 7.6.x and 8.0.x"]
+    return []
 
 
 def list_images(data_dir):

@@ -65,8 +65,8 @@ def test_images():
         except images.ImageError as e:
             assert "not a valid qcow2" in str(e)
         assert len(images.list_images(td)) == 1, "mislukte uploads mogen niets achterlaten"
-        m2 = images.save_upload(td, io.BytesIO(make_zip("x", "fmg.qcow2")), "FMG_VM64_KVM-v7.6.1-build1.out.kvm.zip", "fmg")
-        assert m2["warnings"] and "8.0.x" in m2["warnings"][0]
+        m2 = images.save_upload(td, io.BytesIO(make_zip("x", "fmg.qcow2")), "FMG_VM64_KVM-v7.4.1-build1.out.kvm.zip", "fmg")
+        assert m2["warnings"] and "7.6.x and 8.0.x" in m2["warnings"][0]
         images.delete_image(td, meta["id"])
         assert len(images.list_images(td)) == 1
     print("OK  images: zip uitpakken, sha256, versie, rol-controle, ongeldige qcow2/zip, versie-waarschuwing, delete")

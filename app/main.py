@@ -1650,12 +1650,15 @@ def _deploy(r):
     s = r.secrets
     mask = Masker(s.fmg_token, s.fmg_initial_pw, s.fgt_initial_pw, s.fgt_new_pw, s.client_pw, s.tg_pw, r.fmg.password, r.fmg.api_token,
                   s.pve_token_secret, *s.fgt_tokens.values())
-    img = {}
+    img, fgt_ver = {}, None
     for role in ("fmg", "fgt"):
         if r.images.get(role):
-            img[role] = images.get_image(DATA_DIR, r.images[role])["path"]
+            meta = images.get_image(DATA_DIR, r.images[role])
+            img[role] = meta["path"]
+            if role == "fgt" and _method(r.bootstrap.fgt) == "day0" and r.scope not in ("fmg", "tpl", "dev", "lan"):
+                fgt_ver = meta.get("version")
     boot = {"dry": r.dry_run, "fmg": _method(r.bootstrap.fmg), "fgt": _method(r.bootstrap.fgt),
-            "scope": r.scope, "images": img, "pve_secret": s.pve_token_secret,
+            "scope": r.scope, "images": img, "fgt_image_version": fgt_ver, "pve_secret": s.pve_token_secret,
             "fmg_token": s.fmg_token, "fgt_tokens": dict(s.fgt_tokens),
             "fmg_user": s.admin_user, "fgt_user": s.admin_user,
             "fmg_initial_pw": s.fmg_initial_pw, "fmg_new_pw": r.fmg.password or "",
