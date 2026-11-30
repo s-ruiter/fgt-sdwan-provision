@@ -183,6 +183,26 @@ for multi in (True, False):
         assert has == (r["kind"] == "edge"), (r["name"], has)
 print("OK  spokes: gui-app-detection-sdwan enable (hubs niet)")
 
+# FortiOS 7.6 has no gui-app-detection-sdwan (FMG 7.6 ADOM: "Template copy failed: invalid value"): the settings CLI
+# template is left out of the FortiManager calls and the template group when the ADOM is older than 8.0
+def cli_names(calls, adom):
+    made = [u.rsplit("/", 1)[1] for _, u, _ in calls if "/obj/cli/template/" in u]
+    grp = [m for _, u, d in calls if "/obj/cli/template-group/" in u for m in d["member"]]
+    return made, grp
+
+
+for ver, want in (("8.0", True), ("7.6", False)):
+    tv = dict(topo(True), os_ver=ver)
+    pl = ft.build_plan(tv, ORCH)
+    calls = [(c["method"], c["url"], c["data"]) for c in fmgapply.plan_calls(tv, pl)]
+    made, grp = cli_names(calls, tv["adom"])
+    edges = [r["name"] for r in pl["roles"] if r["kind"] == "edge"]
+    for n in edges:
+        assert (f"{n}_99-Settings" in made) == want and (f"{n}_99-Settings" in grp) == want, (ver, made, grp)
+    assert not any("gui-app-detection-sdwan" in str(d) for _, _, d in calls) or want
+    assert any(m.endswith("_Mgmt") or "Mgmt" in m for m in made) or made, made          # the other CLI templates stay
+print("OK  ADOM 7.6: geen gui-app-detection-sdwan (bestaat niet in FortiOS 7.6); 8.0 wel")
+
 # switch "SD-WAN app rules" (default on): off = no O365-Teams / Vimeo rules (no ISDB / application references);
 # Local-Breakout keeps wan2 first and the rest of the template is unchanged
 assert model.DEFAULTS["sdwan_app_rules"] is False                    # default off (Sander's choice)

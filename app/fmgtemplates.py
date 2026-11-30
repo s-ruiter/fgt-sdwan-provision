@@ -282,6 +282,7 @@ def build_plan(topo, orch_dir):
                 r["cli"].append((f"{role}_{_short(fname)}", text, sorted(set(VAR_RE.findall(text)))))
         if r["kind"] == "edge":                      # spokes: application detection for SD-WAN (GUI shows the apps)
             r["cli"].append((f"{role}_99-Settings", EDGE_SETTINGS_CLI, []))
+            r.setdefault("cli_min_ver", {})[f"{role}_99-Settings"] = "8.0"   # FortiOS 7.6 has no gui-app-detection-sdwan
         sd, un1 = cli_to_json(s["sdwan"])
         fw, un2 = cli_to_json(s["firewall"])
         for u in un1 + un2:
