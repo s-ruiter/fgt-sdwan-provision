@@ -31,13 +31,10 @@ def plan_calls(topo, plan, devices=True):
 
     roles = plan["roles"]
 
-    def ver(v):
-        return tuple(int(x) for x in str(v).split(".")[:2])
-
     def clis(r):
-        """The role's CLI templates the ADOM version supports (some exist only from a FortiOS version on)."""
-        need = r.get("cli_min_ver", {})
-        return [c for c in r["cli"] if c[0] not in need or ver(topo.get("os_ver", "8.0")) >= ver(need[c[0]])]
+        """The role's CLI templates for the ADOM version: some need another text on an older FortiOS (cli_by_ver)."""
+        osv, alt = str(topo.get("os_ver", "8.0")), r.get("cli_by_ver", {})
+        return [(n, alt.get(n, {}).get(osv, text), vs) for n, text, vs in r["cli"]]
     group = lambda r: r["name"].lower()
     scope = lambda names: [{"name": n, "vdom": "root"} for n in names]
     # metadata variables are DEVICE-level: FortiManager shows/uses the per-device value only for vdom "global"

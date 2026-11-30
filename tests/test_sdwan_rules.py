@@ -183,25 +183,48 @@ for multi in (True, False):
         assert has == (r["kind"] == "edge"), (r["name"], has)
 print("OK  spokes: gui-app-detection-sdwan enable (hubs niet)")
 
-# FortiOS 7.6 has no gui-app-detection-sdwan (FMG 7.6 ADOM: "Template copy failed: invalid value"): the settings CLI
-# template is left out of the FortiManager calls and the template group when the ADOM is older than 8.0
+# application detection for SD-WAN on the spokes: FortiOS 8.0 has it under 'config system settings', FortiOS 7.6
+# under 'config system global' (7.6 refused the settings variant: "Template copy failed: invalid value")
 def cli_names(calls, adom):
     made = [u.rsplit("/", 1)[1] for _, u, _ in calls if "/obj/cli/template/" in u]
     grp = [m for _, u, d in calls if "/obj/cli/template-group/" in u for m in d["member"]]
     return made, grp
 
 
-for ver, want in (("8.0", True), ("7.6", False)):
+def cli_script(calls, name):
+    return [d["script"] for _, u, d in calls if u.endswith("/obj/cli/template/" + name)][-1].rstrip("\n") + "\n"
+
+
+SETTINGS = {"8.0": "config system settings\n  set gui-app-detection-sdwan enable\nend\n",
+            "7.6": "config system global\n  set gui-app-detection-sdwan enable\nend\n"}
+for ver in ("8.0", "7.6"):
     tv = dict(topo(True), os_ver=ver)
     pl = ft.build_plan(tv, ORCH)
     calls = [(c["method"], c["url"], c["data"]) for c in fmgapply.plan_calls(tv, pl)]
     made, grp = cli_names(calls, tv["adom"])
     edges = [r["name"] for r in pl["roles"] if r["kind"] == "edge"]
+    assert edges
     for n in edges:
-        assert (f"{n}_99-Settings" in made) == want and (f"{n}_99-Settings" in grp) == want, (ver, made, grp)
-    assert not any("gui-app-detection-sdwan" in str(d) for _, _, d in calls) or want
-    assert any(m.endswith("_Mgmt") or "Mgmt" in m for m in made) or made, made          # the other CLI templates stay
-print("OK  ADOM 7.6: geen gui-app-detection-sdwan (bestaat niet in FortiOS 7.6); 8.0 wel")
+        assert f"{n}_99-Settings" in made and f"{n}_99-Settings" in grp, (ver, made, grp)
+        assert cli_script(calls, f"{n}_99-Settings") == SETTINGS[ver], (ver, cli_script(calls, f"{n}_99-Settings"))
+    for r in pl["roles"]:
+        if r["kind"] == "hub":
+            assert f"{r['name']}_99-Settings" not in made
+print("OK  app detection SD-WAN op spokes: 8.0 via system settings, 7.6 via system global")
+
+# FortiGuard: no anycast, UDP 8888, EU servers, no automatic firmware upgrade (faster application control database
+# updates); every FortiGate, both versions
+FG = ("config system fortiguard\n    set fortiguard-anycast disable\n    set protocol udp\n    set port 8888\n"
+      "    set update-server-location eu\n    set auto-firmware-upgrade disable\nend\n")
+for ver in ("8.0", "7.6"):
+    tv = dict(topo(True), os_ver=ver)
+    pl = ft.build_plan(tv, ORCH)
+    calls = [(c["method"], c["url"], c["data"]) for c in fmgapply.plan_calls(tv, pl)]
+    made, grp = cli_names(calls, tv["adom"])
+    for r in pl["roles"]:
+        name = f"{r['name']}_97-FortiGuard"
+        assert name in made and name in grp and cli_script(calls, name) == FG, (ver, name, made)
+print("OK  FortiGuard-instellingen (geen anycast, UDP 8888, EU, geen auto-firmware) op elke FortiGate, 7.6 en 8.0")
 
 # switch "SD-WAN app rules" (default on): off = no O365-Teams / Vimeo rules (no ISDB / application references);
 # Local-Breakout keeps wan2 first and the rest of the template is unchanged

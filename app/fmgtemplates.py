@@ -219,6 +219,11 @@ def _short(fname):
 
 
 EDGE_SETTINGS_CLI = "config system settings\n  set gui-app-detection-sdwan enable\nend\n"
+# FortiOS 7.6 has the same switch under 'config system global' (the settings variant: "Template copy failed: invalid value")
+EDGE_SETTINGS_CLI_76 = "config system global\n  set gui-app-detection-sdwan enable\nend\n"
+# FortiGuard without anycast, UDP 8888 to the EU servers: application control database updates arrive much faster
+FORTIGUARD_CLI = ("config system fortiguard\n    set fortiguard-anycast disable\n    set protocol udp\n    set port 8888\n"
+                  "    set update-server-location eu\n    set auto-firmware-upgrade disable\nend\n")
 
 
 def faz_cli(fmg_ip):
@@ -289,11 +294,12 @@ def build_plan(topo, orch_dir):
             if text.strip():
                 r["cli"].append((f"{role}_{_short(fname)}", text, sorted(set(VAR_RE.findall(text)))))
         fmg_ip = str(topo.get("fmgr", {}).get("ip", "")).split("/")[0].strip()
+        r["cli"].append((f"{role}_97-FortiGuard", FORTIGUARD_CLI, []))
         if fmg_ip:                                   # every FortiGate logs to the FortiManager
             r["cli"].append((f"{role}_98-Logging", faz_cli(fmg_ip), []))
         if r["kind"] == "edge":                      # spokes: application detection for SD-WAN (GUI shows the apps)
             r["cli"].append((f"{role}_99-Settings", EDGE_SETTINGS_CLI, []))
-            r.setdefault("cli_min_ver", {})[f"{role}_99-Settings"] = "8.0"   # FortiOS 7.6 has no gui-app-detection-sdwan
+            r.setdefault("cli_by_ver", {})[f"{role}_99-Settings"] = {"7.6": EDGE_SETTINGS_CLI_76}   # 7.6: system global
         sd, un1 = cli_to_json(s["sdwan"])
         fw, un2 = cli_to_json(s["firewall"])
         for u in un1 + un2:
