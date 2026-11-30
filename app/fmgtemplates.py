@@ -221,6 +221,14 @@ def _short(fname):
 EDGE_SETTINGS_CLI = "config system settings\n  set gui-app-detection-sdwan enable\nend\n"
 
 
+def faz_cli(fmg_ip):
+    """Logs to the FortiManager (FortiAnalyzer features), real-time and reliable. The system template's 'this
+    FortiManager' setting did not reach the FortiGates (empty 'config log fortianalyzer setting'); this is the
+    configuration that works on the lab."""
+    return ("config log fortianalyzer setting\n    set status enable\n    set server \"" + fmg_ip + "\"\n"
+            "    set certificate-verification disable\n    set upload-option realtime\n    set reliable enable\nend\n")
+
+
 def mgmt_cli(dev, pe=PE_VRF):
     """ZTP/management fragment: the FMG tunnel follows the VRF move of wan1.
     No static route for a static (hub) wan1: wan1 is an SD-WAN member, so a route on it next to the SD-WAN default route
@@ -280,6 +288,9 @@ def build_plan(topo, orch_dir):
         for fname, text in s["core"].items():
             if text.strip():
                 r["cli"].append((f"{role}_{_short(fname)}", text, sorted(set(VAR_RE.findall(text)))))
+        fmg_ip = str(topo.get("fmgr", {}).get("ip", "")).split("/")[0].strip()
+        if fmg_ip:                                   # every FortiGate logs to the FortiManager
+            r["cli"].append((f"{role}_98-Logging", faz_cli(fmg_ip), []))
         if r["kind"] == "edge":                      # spokes: application detection for SD-WAN (GUI shows the apps)
             r["cli"].append((f"{role}_99-Settings", EDGE_SETTINGS_CLI, []))
             r.setdefault("cli_min_ver", {})[f"{role}_99-Settings"] = "8.0"   # FortiOS 7.6 has no gui-app-detection-sdwan

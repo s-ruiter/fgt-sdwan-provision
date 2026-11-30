@@ -63,7 +63,7 @@ def plan_calls(topo, plan, devices=True):
     # 3. system template (DNS, time zone + NTP, admin, logging to this FortiManager)
     dns1, dns2 = plan["dns"]
     add("System template", "set", f"/pm/devprof/adom/{adom}/", [{"name": "Basic-Settings", "type": "devprof"}])
-    add("System template", "set", f"{base}/devprof/Basic-Settings/device/profile/setting", {"enabled-pages": ["dns", "ntp", "admin", "log"]})
+    add("System template", "set", f"{base}/devprof/Basic-Settings/device/profile/setting", {"enabled-pages": ["dns", "ntp", "admin"]})
     # time zone Europe/Amsterdam (a FortiManager datasource: the zone name in a list) and NTP via FortiGuard;
     # field names and values as FMG 8.0.2 stores them (tests/probe_fmg_devprof_time.py)
     add("System template", "set", f"{base}/devprof/Basic-Settings/system/global",
@@ -73,11 +73,8 @@ def plan_calls(topo, plan, devices=True):
     if dns2:
         dns["secondary"] = dns2
     add("System template", "set", f"{base}/devprof/Basic-Settings/system/dns", dns)
-    # logs to this FortiManager, real-time (GUI: Log Settings > Send logs to FortiAnalyzer/FortiManager > This
-    # FortiManager). Field names as FMG 8.0.2 stores them; soft: a FortiManager without FortiAnalyzer features may
-    # refuse it, which must not stop the deployment
-    add("System template", "update", f"{base}/devprof/Basic-Settings/device/profile/fortianalyzer", {"target": "this-fmg"}, soft=True)
-    add("System template", "update", f"{base}/devprof/Basic-Settings/log/fortianalyzer/setting", {"upload-option": "realtime"}, soft=True)
+    # logs to the FortiManager: not here. The system template's 'this FortiManager' never reached the FortiGates
+    # (empty 'config log fortianalyzer setting'); the CLI template <role>_98-Logging sets it (fmgtemplates.faz_cli)
 
     # 4. SD-WAN templates (native) + static route templates
     # spokes with two WANs: <role> (without) and <role>-Apps (with the O365-Teams / Vimeo rules), both always, so the
