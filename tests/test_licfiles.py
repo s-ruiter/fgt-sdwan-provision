@@ -156,8 +156,7 @@ c.put("/api/licenses/mode", json={"mode": "fortiflex"})
 print("OK  review: FMVM-serienummers, FMG-serienummer met streepje in de FortiGate-config, ontbrekend bestand juist gemeld")
 
 # the Licences step's summary names the source actually used (it said 'via FortiFlex' in licence-file mode too)
-assert main._licence_summary(6, files=True) == ("ok", "6 licence(s) via licence files")
-assert main._licence_summary(6, files=False) == ("ok", "6 licence(s) via FortiFlex")
-assert main._licence_summary(0, files=True)[0] == "skipped" and "licence files" in main._licence_summary(0, files=True)[1]
-assert main._licence_summary(0, files=False) == ("skipped", "FortiFlex not used (FortiFlex page)")
+assert main._licence_summary(0, 6) == ("ok", "6 licence(s) via licence files")
+assert main._licence_summary(6, 0) == ("ok", "6 licence(s) via FortiFlex")
+assert main._licence_summary(0, 0)[0] == "skipped"
 print("OK  samenvatting licenties noemt de echte bron (licentiebestanden of FortiFlex)")

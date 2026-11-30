@@ -448,3 +448,7 @@ body.dash-full #sess_panel { z-index: 100; }
 .lab-lic { display: grid; gap: 6px; margin-top: 6px; }
 .lab-lic .inline { margin: 0; }
 .lab-lic label { text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 400; color: var(--text); }
+/* licences per device: a device on a licence file needs no FortiFlex token; FortiFlex rows on the Licenses page */
+.f.lic-file { display: none !important; }
+#lic_files tr.lic-flex td.mono { color: var(--muted); }
+#lic_files select { min-width: 130px; }

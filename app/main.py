@@ -255,10 +255,9 @@ def _check_bootstrap(topo, r):
                         errs.append(f"image for {role} was uploaded as {meta['role']}")
                 except images.ImageError:
                     errs.append(f"{'FortiManager' if role == 'fmg' else 'FortiGate'}: image missing, upload an image first")
-    files = _files_mode()
-    if files:
-        errs += _licence_file_errors(topo, r)
-    if mf in ("ssh", "day0") and not files:
+    files = _file_devices(topo, r)                     # these use a licence file: no FortiFlex token needed
+    errs += _licence_file_errors(topo, r)
+    if mf in ("ssh", "day0") and (topo["fmgr"].get("name") or "fmg") not in files:
         if not model.valid_token(s.fmg_token):
             errs.append("FortiManager: FortiFlex token missing or invalid (letters/digits only)")
     if not r.fmg.password and not r.fmg.api_token:     # the tool always logs in to the FortiManager API
@@ -266,7 +265,7 @@ def _check_bootstrap(topo, r):
     elif mf == "day0" and model.password_problems(r.fmg.password):       # the tool sets it on the new FortiManager
         errs.append("FortiManager: admin password is not strong, it needs " + ", ".join(model.password_problems(r.fmg.password)))
     if mg in ("ssh", "day0"):
-        for d in devs if not files else []:
+        for d in (x for x in devs if x["name"] not in files):
             if not model.valid_token(s.fgt_tokens.get(d["name"])):
                 errs.append(f"{d['name']}: FortiFlex token missing or invalid")
         if not s.fgt_new_pw:
@@ -1140,7 +1139,8 @@ def _flex_devices(topo, r, cfg):
     if mg in ("day0", "ssh") and cfg["fgt_config"]:
         devs += [{"name": d["name"], "serial": d.get("serial", ""), "config_id": cfg["fgt_config"], "role": "fgt"}
                  for d in topo["hubs"] + topo["edges"]]
-    return devs
+    files = _file_devices(topo, r)                       # these get their licence from a file, never from FortiFlex
+    return [d for d in devs if d["name"] not in files]
 
 
 # ---- licence files (FortiCare .lic per device) as an alternative to FortiFlex ---------------------------------------
@@ -1149,14 +1149,24 @@ from fastapi import File, UploadFile  # noqa: E402
 
 
 def _files_mode():
+    """Every device on licence files by default (the Licenses page's 'all licence file')."""
     return _lf.get_mode(db.connect(DATA_DIR)) == "files"
 
 
-def _licence_summary(n, files):
-    """(status, text) of the Licences step: the source actually used (licence files or FortiFlex)."""
-    if files:
-        return ("ok", f"{n} licence(s) via licence files") if n else ("skipped", "no licence files used (Licenses page)")
-    return ("ok", f"{n} licence(s) via FortiFlex") if n else ("skipped", "FortiFlex not used (FortiFlex page)")
+def _file_devices(topo, r):
+    """Names of the devices that get a licence in this run and use a licence file for it (Licenses page, per device)."""
+    conn = db.connect(DATA_DIR)
+    return {n for n, _ in _lic_devices(topo, r) if _lf.source(conn, n) == "files"}
+
+
+def _licence_summary(n_flex, n_files):
+    """(status, text) of the Licences step: how many licences came from FortiFlex and how many from licence files."""
+    n = n_flex + n_files
+    if not n:
+        return "skipped", "no licences in this run (FortiFlex / licence files: Licenses page)"
+    if n_flex and n_files:
+        return "ok", f"{n} licence(s): {n_flex} via FortiFlex, {n_files} via licence files"
+    return "ok", f"{n} licence(s) via " + ("FortiFlex" if n_flex else "licence files")
 
 
 def _lic_devices(topo, r):
@@ -1170,11 +1180,16 @@ def _lic_devices(topo, r):
 
 
 def _licence_file_errors(topo, r):
-    have = _lf.listing(DATA_DIR)
-    errs = [f"{n}: no licence file (Licenses page)" for n, _ in _lic_devices(topo, r) if n not in have]
+    have, files = _lf.listing(DATA_DIR), _file_devices(topo, r)
+    errs = [f"{n}: no licence file (Licenses page)" for n, _ in _lic_devices(topo, r) if n in files and n not in have]
     mf, mg = _method(r.bootstrap.fmg), _method(r.bootstrap.fgt)
-    if "ssh" in (mf, mg):
-        errs.append("licence files only work for VMs this tool creates (Day-0); use FortiFlex for existing VMs over SSH")
+    conn = db.connect(DATA_DIR)
+    over_ssh = ([topo["fmgr"].get("name") or "fmg"] if mf == "ssh" else []) + \
+               ([d["name"] for d in topo["hubs"] + topo["edges"]] if mg == "ssh" else [])
+    bad = [n for n in over_ssh if _lf.source(conn, n) == "files"]
+    if bad:
+        errs.append(f"{', '.join(bad)}: licence files only work for VMs this tool creates (Day-0); choose FortiFlex "
+                    "for existing VMs over SSH (Licenses page)")
     return errs
 
 
@@ -1185,15 +1200,16 @@ def _check_licence_files(topo, r):
 
 
 def _licence_bytes(topo, r):
-    return {n: b for n, _ in _lic_devices(topo, r) if (b := _lf.read(DATA_DIR, n))}
+    files = _file_devices(topo, r)
+    return {n: b for n, _ in _lic_devices(topo, r) if n in files and (b := _lf.read(DATA_DIR, n))}
 
 
 def _licenses_from_files(topo, r):
     """Licence-file mode: serials from the stored files into the topology; never FortiFlex."""
-    meta, log = _lf.listing(DATA_DIR), []
+    meta, log, files = _lf.listing(DATA_DIR), [], _file_devices(topo, r)
     fmg_name = topo["fmgr"].get("name") or "fmg"
     for n, kind in _lic_devices(topo, r):
-        m = meta.get(n)
+        m = meta.get(n) if n in files else None
         if not m:
             continue
         if kind == "fmg" and n == fmg_name:
@@ -1207,7 +1223,8 @@ def _licenses_from_files(topo, r):
 
 @app.get("/api/licenses")
 def licenses_get():
-    return {"mode": _lf.get_mode(db.connect(DATA_DIR)), "files": _lf.listing(DATA_DIR)}
+    conn = db.connect(DATA_DIR)
+    return {"mode": _lf.get_mode(conn), "sources": _lf.sources(conn), "files": _lf.listing(DATA_DIR)}
 
 
 class LicMode(BaseModel):
@@ -1216,11 +1233,22 @@ class LicMode(BaseModel):
 
 @app.put("/api/licenses/mode")
 def licenses_mode(m: LicMode):
+    """Every device the same source (the per-device choices are cleared)."""
     try:
-        _lf.set_mode(db.connect(DATA_DIR), m.mode)
+        _lf.set_all(db.connect(DATA_DIR), m.mode)
     except ValueError as e:
         raise HTTPException(422, detail=str(e))
     return {"mode": m.mode}
+
+
+@app.put("/api/licenses/source/{device}")
+def licenses_source(device: str, m: LicMode):
+    """FortiFlex or a licence file for one device."""
+    try:
+        _lf.set_source(db.connect(DATA_DIR), device, m.mode)
+    except ValueError as e:
+        raise HTTPException(422, detail=str(e))
+    return {"device": device, "mode": m.mode}
 
 
 @app.post("/api/licenses/{device}")
@@ -1261,16 +1289,14 @@ def _flex_plan(topo, r):
 def fortiflex_check(r: DeployReq):
     from .fortiflex import ACTION_TEXT, resolve
     topo = model.merged(r.topology)
-    if _files_mode():                                   # licence files: which device has which file
-        meta = _lf.listing(DATA_DIR)
-        return {"devices": [{"name": n, "serial": (meta.get(n) or {}).get("serial", ""),
-                             "action": "file" if n in meta else "missing",
-                             "text": f"licence file {meta[n]['file']}" if n in meta else "no licence file (Licenses page)"}
-                            for n, _ in _lic_devices(topo, r)]}
+    meta, files = _lf.listing(DATA_DIR), _file_devices(topo, r)     # licence files: which device has which file
+    out = [{"name": n, "serial": (meta.get(n) or {}).get("serial", ""), "action": "file" if n in meta else "missing",
+            "text": f"licence file {meta[n]['file']}" if n in meta else "no licence file (Licenses page)"}
+           for n, _ in _lic_devices(topo, r) if n in files]
     cl, rows = _flex_plan(topo, r)
     res = resolve(cl, rows, dry=True) if rows else {}
-    return {"devices": [{"name": x["name"], "serial": res[x["name"]]["serial"], "action": x["action"],
-                         "text": ACTION_TEXT[x["action"]]} for x in rows]}
+    return {"devices": out + [{"name": x["name"], "serial": res[x["name"]]["serial"], "action": x["action"],
+                               "text": ACTION_TEXT[x["action"]]} for x in rows]}
 
 
 _FLEX_LOCK = threading.Lock()
@@ -1282,13 +1308,12 @@ def _licenses(topo, r, dry):
     """Serial numbers into the topology, tokens into the job secrets. Returns [(status, message)] for the 'licenses'
     step. dry=True: lookup only, placeholder serials for new licenses and placeholder tokens (used to validate the
     whole request first; nothing is created or regenerated)."""
-    if _files_mode():
-        return _licenses_from_files(topo, r)
+    log = _licenses_from_files(topo, r)                # devices on a licence file (Licenses page, per device)
     from .fortiflex import ACTION_TEXT, FlexError, resolve
     with _FLEX_LOCK if not dry else _NOLOCK:
         cl, rows = _flex_plan(topo, r)
         if not rows:
-            return []
+            return log
         try:
             res = resolve(cl, rows, dry=dry, folder=_flex_cfg()[1]["folder"])
         except FlexError as e:
@@ -1296,7 +1321,6 @@ def _licenses(topo, r, dry):
     if dry:
         for v in res.values():
             v["token"] = DRY_TOKEN
-    log = []
     fmg_name = topo["fmgr"].get("name") or "fmg"
     for d in topo["hubs"] + topo["edges"]:
         if d["name"] in res:
@@ -1403,10 +1427,12 @@ LAB_STEPS = {"lab-stop": [("shutdown", "Shut down"), ("licences", "FortiFlex lic
 
 
 def _lab_flex_mode():
-    if _files_mode():
-        return "files"
+    """FortiFlex as soon as it is set up: licences are matched by the serial in the VM notes, so devices on a licence
+    file are never touched (their serial is not a FortiFlex licence)."""
     _, cfg = _flex_cfg()
-    return "fortiflex" if db.get_secret(db.connect(DATA_DIR), "fortiflex_password") and cfg["user"] else "none"
+    if db.get_secret(db.connect(DATA_DIR), "fortiflex_password") and cfg["user"]:
+        return "fortiflex"
+    return "files" if _files_mode() else "none"
 
 
 def _lab_plan(c):
@@ -1628,8 +1654,7 @@ def _deploy(r):
     # FortiFlex: first validate the whole request with placeholders (lookup only), and only then create / reactivate /
     # regenerate licenses, so a refused request never costs points or invalidates a running device's token
     lic = _licenses(topo, r, dry=True)
-    if _files_mode():                          # a missing licence file, not the empty serial it leaves behind
-        _check_licence_files(topo, r)
+    _check_licence_files(topo, r)              # a missing licence file, not the empty serial it leaves behind
     if r.scope == "lan":                       # only the LAN clients: no FortiManager templates are rendered
         errs = [e for e in model.validate(topo, devices=False, fmg_vm=False) if not e.startswith("FortiManager")]
         if errs:
@@ -1663,7 +1688,7 @@ def _deploy(r):
             "fmg_user": s.admin_user, "fgt_user": s.admin_user,
             "fmg_initial_pw": s.fmg_initial_pw, "fmg_new_pw": r.fmg.password or "",
             "fgt_initial_pw": s.fgt_initial_pw, "fgt_new_pw": s.fgt_new_pw, "client_pw": s.client_pw, "tg_pw": s.tg_pw,
-            "licenses": _licence_bytes(topo, r) if _files_mode() else {}}
+            "licenses": _licence_bytes(topo, r)}
     if not r.dry_run:                                  # remote access page: admin logins (database 0600)
         cr = _creds()
         if r.fmg.password and topo["fmgr"].get("ip"):       # next to FortiManagers deployed before (one per hostname)
@@ -1699,7 +1724,8 @@ def _deploy(r):
     now = time.strftime("%H:%M:%S")
     for st, m in lic:
         job["events"].append({"t": now, "step": "licenses", "status": st, "msg": mask(m)})
-    st, m = _licence_summary(len(lic), _files_mode())
+    n_files = sum(" - licence file " in m for _, m in lic)
+    st, m = _licence_summary(len(lic) - n_files, n_files)
     job["events"].append({"t": now, "step": "licenses", "status": st, "msg": m})
     job["steps"]["licenses"] = st
     JOBS[jid] = job

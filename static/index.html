@@ -313,18 +313,12 @@
       <h1>Licenses</h1>
       <div id="ff_err"></div>
       <div class="card">
-        <h2>How are the FortiManager and FortiGates licensed?</h2>
-        <div class="opts" role="radiogroup" aria-label="Licensing">
-          <div class="inline"><input type="radio" name="lic_mode" id="lic_mode_flex" value="fortiflex"><label for="lic_mode_flex"><b>FortiFlex</b> &ndash; the tool fetches a licence (serial + token) per device from your FortiFlex account</label></div>
-          <div class="inline"><input type="radio" name="lic_mode" id="lic_mode_files" value="files"><label for="lic_mode_files"><b>License files</b> &ndash; FortiCare licence files (<code>.lic</code>, named after the serial number), uploaded per device</label></div>
-        </div>
-        <div class="hint">Switching keeps the other choice's settings: the FortiFlex configuration and uploaded licence files both stay.</div>
-      </div>
-      <div class="card files-only">
-        <h2>License files <small>(kept for the next deployments; the serial number comes from the file name)</small></h2>
+        <h2>How is each device licensed?</h2>
+        <div class="hint">Per device: <b>FortiFlex</b> (the tool fetches a licence, serial + token, from your FortiFlex account) or a <b>license file</b> (a FortiCare <code>.lic</code>, named after the serial number, e.g. <code>FGVM08TM24001234.lic</code> or <code>FMG-VMTM24005678.lic</code>). Licence files go onto the Day-0 drive of the VMs this tool creates (not for existing VMs over SSH) and are kept for the next deployments.</div>
+        <div class="btnrow"><button id="lic_all_flex">All FortiFlex</button><button id="lic_all_files">All license file</button></div>
         <table class="tbl" id="lic_files"></table>
         <input type="file" id="lic_file" accept=".lic" hidden>
-        <div class="hint">Upload the FortiCare licence file of each device (e.g. <code>FGVM08TM24001234.lic</code> for a FortiGate, <code>FMG-VMTM24005678.lic</code> for the FortiManager). They go onto the Day-0 drive of the VMs this tool creates; licence files are not used for existing VMs over SSH.</div>
+        <div class="hint">Switching keeps both: the FortiFlex configuration and the uploaded licence files stay.</div>
       </div>
       <div class="ff-only">
       <div class="card">

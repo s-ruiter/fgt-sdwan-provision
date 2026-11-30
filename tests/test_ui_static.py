@@ -297,21 +297,21 @@ print("OK  UI: FortiManager-VLAN bij FortiManager; eigen kaart WAN emulation and
 
 # Licenses page: FortiFlex or licence files; files per device; FortiFlex fields hidden in files mode
 assert re.search(r'data-nav="fortiflex">Licenses<', html) and "<h1>Licenses</h1>" in html
-for i in ("lic_mode_flex", "lic_mode_files", "lic_files", "lic_file"):
+for i in ("lic_all_flex", "lic_all_files", "lic_files", "lic_file"):
     assert f'id="{i}"' in html, i
 assert "/api/licenses" in js and "?kind=" in js and "licLoad" in js
 P2 = Anc(); P2.feed(html)
 for i in ("ff_user", "ff_program", "ff_list"):
     assert "ff-only" in P2.cls[i], i
-assert "files-only" in P2.cls["lic_files"] and "flex-only" in P2.cls["fm_token"]
+assert "flex-only" in P2.cls["fm_token"] and 'name="lic_mode"' not in html
 assert "flex-only" in js[js.index("function dev(kind, d, i)"):js.index("function linkNet(")]       # per-device token
 css = open(os.path.join(root, "static", "style.css")).read()
 assert re.search(r'\[data-lic="files"\] \.(ff|flex)-only', css) and "files-only" in css
 print("OK  UI: Licenses-pagina (FortiFlex of licentiebestanden, upload per device), FortiFlex-velden weg in bestandsmodus")
 ld = js[js.index("function licDevices()"):js.index("function licDevices()") + 400]
 assert "collect()" in ld, "Licenses-pagina volgt hernoemde devices"
-ff = js[js.index("function flexFields()"):js.index("function flexFields()") + 900]
-assert '["all", "fgt"].includes(sc)' in ff[ff.index('dataset.lic === "files"'):], "serials alleen vergrendeld waar ze uit de bestanden komen"
+ff = js[js.index("function flexFields()"):js.index("function flexFields()") + 2200]
+assert 'fgtHere = ["all", "fgt"].includes(sc)' in ff and "file ? fgtHere" in ff, "serials alleen vergrendeld waar ze uit de bestanden komen"
 print("OK  UI: licentiepagina volgt de namen; serienummers bij Model devices only blijven invulbaar")
 
 # the uplink comes from this server's last deployment (no fixed default in the code)
@@ -508,3 +508,10 @@ print("OK  UI: waarschuwing bij SD-WAN app rules (langere uitrol door FortiGuard
 assert ".nav .wrap, .topbar .wrap { max-width: 1480px; }" in css and "body:has(#v_dashboard:not([hidden])) .nav" not in css
 assert "scrollbar-gutter: stable" in css
 print("OK  UI: menu even breed op alle tabs (verschuift niet)")
+
+# licence per device: a choice per row, 'all' buttons, the Deploy page hides the token of a device on a licence file
+assert "data-licsrc" in js and "/api/licenses/source/" in js and "function licSrc(" in js
+ff = js[js.index("function flexFields()"):js.index("function flexFields()") + 2200]
+assert "licSrc(tok.dataset.tok)" in ff and "lic-file" in ff and "from licence file" in ff and "licSrc(fmgName)" in ff
+assert '"mixed"' in js and ".f.lic-file { display: none" in css
+print("OK  UI: licentie per device (FortiFlex of bestand), 'alles'-knoppen, token weg bij een bestand")
