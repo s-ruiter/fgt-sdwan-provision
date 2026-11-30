@@ -591,7 +591,7 @@ $("#btn_deploy").onclick = async () => {
   const body = { topology: collect(), fmg: fmgCfg(), dry_run: false, scope: sc, bootstrap: { fmg: mf, fgt: mg }, secrets: secrets(), images: { fgt: mg === "none" ? null : $("#img_fgt").value || null, fmg: mf === "none" ? null : $("#img_fmg").value || null } };
   let plan = null;
   if (!$("#btn_flexcheck").hidden) {                     // FortiFlex in this run: show what is looked up and why it takes a while
-    deployStatus(LIC.mode === "files" ? "Licence files: checking a file per device…" : "FortiFlex: looking up licences for the devices of this deployment…");
+    deployStatus("Licences: checking the licence file or looking up the FortiFlex licence per device of this deployment…");
     const c = await post("/api/fortiflex/check", { ...body, dry_run: true }), cj = await json(c);
     if (!c.ok) { deployStatus(null); btn.disabled = false; return showErr(errList(cj)); }
     plan = cj.devices;
@@ -1093,24 +1093,32 @@ async function flexApply() {          // deploy page: serial + token fields come
   try { FLEX = await (await fetch("/api/fortiflex")).json(); } catch (_) { FLEX = { enabled: false }; }
   flexFields();
 }
-function flexFields() {               // sync: after draw() and on a scope change; FortiFlex only where a token is needed
+function licSrc(name) { return (LIC.sources || {})[name] || LIC.mode; }   // "fortiflex" | "files", per device
+function flexFields() {               // sync: after draw() and on a scope change; per device FortiFlex or a licence file
   const sc = typeof scope === "function" ? scope() : "all";
-  if (document.body.dataset.lic === "files") {   // licence files: serials come from the files, no tokens
-    const fromFiles = ["all", "fgt"].includes(sc);              // only where the tool deploys the FortiGates itself
-    document.querySelectorAll('#v_deploy [data-f="serial"]').forEach((i) => { i.readOnly = fromFiles; i.placeholder = fromFiles ? "from licence file" : ""; i.classList.toggle("flex", fromFiles); });
-    $("#btn_flexcheck").hidden = !["all", "fgt", "fmg"].includes(sc);
-    return;
-  }
-  const fgtOn = !!(FLEX.enabled && FLEX.fgt_config && ["all", "fgt"].includes(sc));
-  const fmgOn = !!(FLEX.enabled && FLEX.fmg_config && ["all", "fmg"].includes(sc));
-  const set = (i, on) => {
-    i.readOnly = on; i.placeholder = on ? "via FortiFlex" : ""; i.classList.toggle("flex", on);
+  const fgtHere = ["all", "fgt"].includes(sc), fmgHere = ["all", "fmg"].includes(sc);   // the tool deploys them itself
+  const fgtFlex = !!(FLEX.enabled && FLEX.fgt_config && fgtHere), fmgFlex = !!(FLEX.enabled && FLEX.fmg_config && fmgHere);
+  const set = (i, on, text) => {
+    i.readOnly = on; i.placeholder = on ? text : ""; i.classList.toggle("flex", on);
     if (on && i.dataset.f !== "serial") i.value = "";           // a typed serial stays: it is the hint to reuse that license
   };
-  document.querySelectorAll('#v_deploy [data-f="serial"], #v_deploy [data-tok]').forEach((i) => set(i, fgtOn));
-  set($("#fm_token"), fmgOn);
-  $("#btn_flexcheck").hidden = !(fgtOn || fmgOn);
-  if (!(fgtOn || fmgOn)) $("#flex_check").hidden = true;
+  let used = false;
+  document.querySelectorAll("#v_deploy .dev").forEach((card) => {
+    const tok = card.querySelector("[data-tok]"), ser = card.querySelector('[data-f="serial"]');
+    if (!tok || !ser) return;
+    const file = licSrc(tok.dataset.tok) === "files";
+    tok.closest(".f").classList.toggle("lic-file", file);       // a device on a licence file needs no token
+    set(ser, file ? fgtHere : fgtFlex, file ? "from licence file" : "via FortiFlex");
+    if (!file) set(tok, fgtFlex, "via FortiFlex");
+    used = used || (file ? fgtHere : fgtFlex);
+  });
+  const fmgName = ($("#fm_name") && $("#fm_name").value.trim()) || (T && T.fmgr && T.fmgr.name) || "fmg";
+  const fmgFile = licSrc(fmgName) === "files";
+  $("#fm_token").closest(".f").classList.toggle("lic-file", fmgFile);
+  if (!fmgFile) set($("#fm_token"), fmgFlex, "via FortiFlex");
+  used = used || (fmgFile ? fmgHere : fmgFlex);
+  $("#btn_flexcheck").hidden = !used;
+  if (!used) $("#flex_check").hidden = true;
 }
 $("#btn_flexcheck").onclick = async () => {
   const sc = scope(), mf = ["fgt", "tpl", "dev", "lan"].includes(sc) ? "none" : "day0", mg = ["fmg", "tpl", "dev", "lan"].includes(sc) ? "none" : "day0";
@@ -1134,8 +1142,9 @@ function deployStatus(text, plan) {      // the deploy request can take a while 
 let LIC = { mode: "fortiflex", files: {} };
 async function licMode() {
   try { LIC = await (await fetch("/api/licenses")).json(); } catch (_) { /* keep */ }
-  document.body.dataset.lic = LIC.mode;
-  const r = document.querySelector(`input[name="lic_mode"][value="${LIC.mode}"]`); if (r) r.checked = true;
+  LIC.sources = LIC.sources || {};
+  const src = new Set(licDevices().map((d) => licSrc(d[0])));    // all files / all FortiFlex / mixed
+  document.body.dataset.lic = src.size === 1 ? [...src][0] : "mixed";
   if (typeof flexFields === "function" && T) flexFields();
 }
 function licDevices() {               // the names as they are in the form now (a renamed device gets its own row)
@@ -1146,20 +1155,32 @@ function licDevices() {               // the names as they are in the form now (
 async function licLoad() {
   await licMode();
   const devs = licDevices(), names = new Set(devs.map((d) => d[0]));
-  const row = (n, kind, what, m, unused) => `<tr><td><b>${esc(n)}</b> <span class="hint">${esc(what)}</span></td><td class="mono">${m ? esc(m.serial) : '<span class="hint">no file</span>'}</td>` +
-    `<td class="mono">${m ? esc(m.file) : ""}</td><td class="hint">${m ? esc(m.uploaded) : ""}</td><td class="actions-cell">` +
-    (unused ? "" : `<button data-licup="${esc(n)}" data-kind="${kind}">${m ? "Replace" : "Upload"}</button>`) +
-    (m ? `<button class="icon danger" data-licdel="${esc(n)}" title="Delete this licence file">✕</button>` : "") + `</td></tr>`;
+  const sel = (n) => `<select data-licsrc="${esc(n)}" aria-label="Licence of ${esc(n)}">` +
+    [["fortiflex", "FortiFlex"], ["files", "License file"]].map(([v, l]) => `<option value="${v}"${licSrc(n) === v ? " selected" : ""}>${l}</option>`).join("") + "</select>";
+  const row = (n, kind, what, m, unused) => {
+    const file = unused || licSrc(n) === "files";
+    return `<tr${file ? "" : ' class="lic-flex"'}><td><b>${esc(n)}</b> <span class="hint">${esc(what)}</span></td><td>${unused ? "" : sel(n)}</td>` +
+      `<td class="mono">${m ? esc(m.serial) : file ? '<span class="hint">no file</span>' : '<span class="hint">via FortiFlex</span>'}</td>` +
+      `<td class="mono">${m ? esc(m.file) : ""}</td><td class="hint">${m ? esc(m.uploaded) : ""}</td><td class="actions-cell">` +
+      (unused || !file ? "" : `<button data-licup="${esc(n)}" data-kind="${kind}">${m ? "Replace" : "Upload"}</button>`) +
+      (m ? `<button class="icon danger" data-licdel="${esc(n)}" title="Delete this licence file">✕</button>` : "") + `</td></tr>`;
+  };
   const extra = Object.keys(LIC.files).filter((n) => !names.has(n));
-  $("#lic_files").innerHTML = "<thead><tr><th>Device</th><th>Serial</th><th>File</th><th>Uploaded</th><th></th></tr></thead><tbody>" +
+  $("#lic_files").innerHTML = "<thead><tr><th>Device</th><th>Licence</th><th>Serial</th><th>File</th><th>Uploaded</th><th></th></tr></thead><tbody>" +
     devs.map(([n, k, w]) => row(n, k, w, LIC.files[n])).join("") +
     extra.map((n) => row(n, "", "not in the current topology (kept)", LIC.files[n], true)).join("") + "</tbody>";
 }
-document.querySelectorAll('input[name="lic_mode"]').forEach((r) => r.addEventListener("change", async () => {
-  const res = await fetch("/api/licenses/mode", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: r.value }) });
-  if (!res.ok) { const j = await json(res); return showErr([j.detail || "could not change the licensing mode"], "#ff_err"); }
+async function licPut(url, mode) {
+  const res = await fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode }) });
+  if (!res.ok) { const j = await json(res); showErr([j.detail || "could not change the licence choice"], "#ff_err"); }
   await licLoad();
-}));
+}
+$("#lic_all_flex").onclick = () => licPut("/api/licenses/mode", "fortiflex");       // every device, choices cleared
+$("#lic_all_files").onclick = () => licPut("/api/licenses/mode", "files");
+$("#lic_files").addEventListener("change", (e) => {
+  const s = e.target.closest("[data-licsrc]");
+  if (s) licPut("/api/licenses/source/" + encodeURIComponent(s.dataset.licsrc), s.value);
+});
 let LIC_UP = null;
 $("#lic_files").addEventListener("click", async (e) => {
   const u = e.target.closest("[data-licup]");

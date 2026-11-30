@@ -106,6 +106,36 @@ def delete(data_dir, device):
     return True
 
 
+def sources(conn):
+    """{device: mode} chosen per device on the Licenses page (devices without a choice follow get_mode)."""
+    try:
+        v = json.loads(db.get_secret(conn, "licensing_devices") or "{}")
+    except ValueError:
+        return {}
+    return {k: m for k, m in v.items() if m in MODES} if isinstance(v, dict) else {}
+
+
+def source(conn, device):
+    """'fortiflex' or 'files' for this device: its own choice, otherwise the default."""
+    return sources(conn).get(device) or get_mode(conn)
+
+
+def set_source(conn, device, mode):
+    if mode not in MODES:
+        raise ValueError(f"licensing mode must be one of {', '.join(MODES)}")
+    if not DEVICE_RE.match(str(device or "")):
+        raise ValueError("invalid device name")
+    v = sources(conn)
+    v[device] = mode
+    db.put_secret(conn, "licensing_devices", json.dumps(v))
+
+
+def set_all(conn, mode):
+    """Every device the same: the default, and the per-device choices cleared."""
+    set_mode(conn, mode)
+    db.put_secret(conn, "licensing_devices", "{}")
+
+
 def get_mode(conn):
     v = db.get_secret(conn, "licensing")
     return v if v in MODES else "fortiflex"
