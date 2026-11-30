@@ -24,6 +24,7 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
+html { scrollbar-gutter: stable; }   /* a page with or without a scrollbar: the menu stays put */
 body { margin: 0; background: var(--bg); color: var(--text); font: 400 14px/20px var(--sans); -webkit-font-smoothing: antialiased; }
 .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
 @media (max-width: 600px) { .wrap { padding: 0 16px; } nav { gap: 0; } nav a { padding: 0 6px; } .nav-inner { gap: 4px; } }
@@ -33,7 +34,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 400 14px/20px
 .topbar .wrap { padding-top: 6px; padding-bottom: 6px; text-align: right; }
 .nav { background: var(--card); border-bottom: 1px solid var(--line); }
 .nav-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 56px; }
-body:has(#v_dashboard:not([hidden])) .nav .wrap { max-width: 1480px; }   /* the menu lines up with the wider dashboard */
+.nav .wrap, .topbar .wrap { max-width: 1480px; }   /* the menu has the dashboard's width on every tab: it never moves */
 .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; letter-spacing: -.01em; line-height: 1; color: var(--text); text-decoration: none; white-space: nowrap; flex-shrink: 0; }
 .brand i { width: 24px; height: 24px; border-radius: 5px; background: var(--accent); display: inline-grid; place-items: center; }
 .brand svg { width: 16px; height: 16px; stroke: #fff; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }

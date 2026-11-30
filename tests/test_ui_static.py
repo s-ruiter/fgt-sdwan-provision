@@ -503,3 +503,8 @@ sw = html[html.index('id="sdwan_app_rules"'):html.index('id="sdwan_app_rules"') 
 assert "longer" in sw and "FortiGuard" in sw, sw
 assert "SPOKES-Apps" in html[html.index('id="sdwan_app_rules"'):html.index('id="r_multi"')]      # both templates, switch later
 print("OK  UI: waarschuwing bij SD-WAN app rules (langere uitrol door FortiGuard-updates)")
+
+# the menu has one width on every tab (the dashboard's), so its buttons do not move when switching tabs
+assert ".nav .wrap, .topbar .wrap { max-width: 1480px; }" in css and "body:has(#v_dashboard:not([hidden])) .nav" not in css
+assert "scrollbar-gutter: stable" in css
+print("OK  UI: menu even breed op alle tabs (verschuift niet)")
