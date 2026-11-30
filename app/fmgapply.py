@@ -30,6 +30,14 @@ def plan_calls(topo, plan, devices=True):
         calls.append({"stage": stage, "method": method, "url": url, "data": data, "ignore": ignore, "soft": soft})
 
     roles = plan["roles"]
+
+    def ver(v):
+        return tuple(int(x) for x in str(v).split(".")[:2])
+
+    def clis(r):
+        """The role's CLI templates the ADOM version supports (some exist only from a FortiOS version on)."""
+        need = r.get("cli_min_ver", {})
+        return [c for c in r["cli"] if c[0] not in need or ver(topo.get("os_ver", "8.0")) >= ver(need[c[0]])]
     group = lambda r: r["name"].lower()
     scope = lambda names: [{"name": n, "vdom": "root"} for n in names]
     # metadata variables are DEVICE-level: FortiManager shows/uses the per-device value only for vdom "global"
@@ -115,12 +123,12 @@ def plan_calls(topo, plan, devices=True):
 
     # 7. CLI templates + CLI template groups
     for r in roles:
-        for name, text, vs in r["cli"]:
+        for name, text, vs in clis(r):
             add("CLI templates", "set", f"{base}/obj/cli/template/{name}",
                 {"name": name, "description": f"SD-WAN multi-VRF {r['name']} (fgt-sdwan-provision)", "position": "post-vdom-copy",
                  "provision": "disable", "script": text + "\n", "type": "cli", "variables": vs})
         add("CLI templates", "set", f"{base}/obj/cli/template-group/{r['name']}",
-            {"name": r["name"], "member": [n for n, _, _ in r["cli"]]})
+            {"name": r["name"], "member": [n for n, _, _ in clis(r)]})
 
     # 8. provisioning template groups, scoped to the device group
     for r in roles:
